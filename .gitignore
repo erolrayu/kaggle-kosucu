@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+cikti/
+isler/
+.env*
+*.csv
+*.parquet
+*.npz

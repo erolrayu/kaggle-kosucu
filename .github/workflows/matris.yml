@@ -1,0 +1,29 @@
+name: matris
+on:
+  workflow_dispatch:
+    inputs:
+      parcalar: {description: "JSON parca listesi", default: "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]"}
+      toplam: {description: "toplam parca", default: "20"}
+permissions:
+  contents: read
+jobs:
+  parca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        parca: ${{ fromJSON(inputs.parcalar) }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - run: pip install -q -r requirements.txt
+      - run: nproc && free -g | head -2
+      - env: {PARCA: "${{ matrix.parca }}", TOPLAM: "${{ inputs.toplam }}", OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1"}
+        run: python parca.py --parca "$PARCA" --toplam "$TOPLAM" --cikti cikti
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: {name: "parca-${{ matrix.parca }}", path: cikti, retention-days: 3}
