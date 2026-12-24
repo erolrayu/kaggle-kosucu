@@ -50,6 +50,48 @@ def test_yanlis_makine_isi_baslatmaz(tmp_path, kl):
     o, _, _ = uzak(tmp_path, kl, "python a.py 0 0", en_az=100000)
     assert o["durum"] == "HATA" and "YANLIS MAKINE" in o["hata"] and not (tmp_path / "w/cikti").exists()
 
+@pytest.mark.parametrize("kod,cevap,cikis", [(1, "Maximum batch TPU session count of 1 reached", 4),
+                                             (0, "Maximum batch TPU session count of 1 reached", 4),
+                                             (0, "Kernel push error: x", "push"), (0, "Kernel version 1 successfully pushed.", None)])
+def test_push_sonucu(tmp_path, kl, monkeypatch, kod, cevap, cikis):
+    monkeypatch.setattr(K, "KOK", str(tmp_path)); monkeypatch.setattr(K, "kullanici", lambda: "u")
+    monkeypatch.setattr(K, "sarici", lambda a: "x")
+    s = iter([(None, 0), ("ready", 1)]); monkeypatch.setattr(K, "surum", lambda r: next(s))
+    monkeypatch.setattr(K, "kg", lambda *a, **k: (kod, cevap) if a[1:2] == ("push",) else (1, "Cannot access kernel 'u/x'"))
+    monkeypatch.setattr(sys, "argv", ["x"])
+    a = type("A", (), dict(ad="deneme", klasor=str(kl), komut="k", makine="tpu", sure_sa=1, pip=[], devam=False))
+    if cikis is None:
+        K.kos(a); assert K.oku("deneme")[1]["kernel"] == "u/deneme"
+        return
+    with pytest.raises(SystemExit) as e:
+        K.kos(a)
+    assert e.value.code == 4 if cikis == 4 else cikis in str(e.value.code)
+    with pytest.raises(SystemExit, match="gonderilmis kosu yok"):
+        K.oku("deneme")
+
+def test_paket_belirlenimci(kl):
+    s = K.paketle(str(kl))[0]
+    os.utime(kl / "a.py", (1, 1))
+    assert K.paketle(str(kl))[0] == s
+    (kl / "a.py").write_text("baska")
+    assert K.paketle(str(kl))[0] != s
+
+@pytest.mark.parametrize("cevap,gecer", [("KernelWorkerStatus.QUEUED", 0), ("KernelWorkerStatus.RUNNING", 0), ("Connection error", 0),
+                                         ("KernelWorkerStatus.COMPLETE", 1), ("KernelWorkerStatus.ERROR", 1), ("Cannot access kernel 'u/x'", 1)])
+def test_ayni_adli_is_surerken_yuklenmez(tmp_path, kl, monkeypatch, cevap, gecer):
+    monkeypatch.setattr(K, "KOK", str(tmp_path)); monkeypatch.setattr(K, "kullanici", lambda: "u")
+    c = []
+    def kg(*a, **k):
+        c.append(a[:2])
+        if a[:2] == ("kernels", "status"):
+            return 0, cevap
+        raise SystemExit("yukleme")
+    monkeypatch.setattr(K, "kg", kg)
+    a = type("A", (), dict(ad="deneme", klasor=str(kl), komut="k", makine="cpu", sure_sa=1, pip=[], devam=False))
+    with pytest.raises(SystemExit):
+        K.kos(a)
+    assert (len(c) > 1) == bool(gecer)
+
 def test_eski_kosu_reddedilir(tmp_path, kl):
     _, d, _ = uzak(tmp_path, kl, "python a.py 0 0")
     with pytest.raises(SystemExit, match="ESKI"):

@@ -6,7 +6,7 @@
   kota
 Uzak komut ciktisini $CIKTI klasorune yazar, isci sayisini $IS_SAYISI'ndan okur.
 """
-import argparse, hashlib, io, json, os, re, subprocess, sys, tarfile, time, uuid
+import argparse, gzip, hashlib, io, json, os, re, subprocess, sys, tarfile, time, uuid
 
 KOK = os.path.dirname(os.path.abspath(__file__))
 KAGGLE = os.path.join(os.path.expanduser("~"), ".venvs", "kaggle", "Scripts", "kaggle.exe")
@@ -17,12 +17,18 @@ YASAK_ICERIK = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY|(?:api|secret)[_-]?ke
 ATLA = {"__pycache__", ".git", ".pytest_cache", ".venv"}
 
 
+def sade(t):
+    """Zaman/kullanici/izin bilgisini siler: ayni icerik her zaman ayni SHA'yi verir."""
+    t.mtime, t.uid, t.gid, t.uname, t.gname, t.mode = 0, 0, 0, "", "", 0o644
+    return t
+
+
 def paketle(klasor, onceki=None):
     klasor = os.path.abspath(klasor)
     if YASAK_YOL.search(klasor):
         raise SystemExit(f"RED: yasak klasor {klasor}")
     buf, red, adet = io.BytesIO(), [], 0
-    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    with gzip.GzipFile(filename="", fileobj=buf, mode="wb", mtime=0) as z, tarfile.open(fileobj=z, mode="w") as t:
         for kaynak, on in ((klasor, ""), (onceki, "_onceki_cikti")):
             if not kaynak:
                 continue
@@ -38,7 +44,7 @@ def paketle(klasor, onceki=None):
                         if YASAK_ICERIK.search(f.read()):
                             red.append(g + " (icerik)")
                             continue
-                    t.add(y, arcname=os.path.join(on, g).replace("\\", "/"))
+                    t.add(y, arcname=os.path.join(on, g).replace("\\", "/"), filter=sade)
                     adet += 1
     if red:
         raise SystemExit("RED: gonderilemeyen dosyalar, klasorden cikar:\n  " + "\n  ".join(red))
@@ -91,6 +97,16 @@ def is_yolu(ad):
     return os.path.join(KOK, "isler", ad)
 
 
+def bosta_mi(kernel):
+    """Ayni adli is suruyorsa paketi yuklemeden dur: yeni surum, siradaki isin bagladigi paketi degistirebilir."""
+    o = kg("kernels", "status", kernel, hata_olur=True)[1]
+    if re.search(r"Status\.(RUNNING|QUEUED|NEW_SCRIPT)", o, re.I):
+        print(f"AYNI ADLI IS SURUYOR, hicbir sey yuklenmedi: {o}")
+        sys.exit(4)
+    if not re.search(r"Status\.(COMPLETE|ERROR|CANCEL)|Cannot access kernel", o, re.I):
+        raise SystemExit(f"is durumu anlasilamadi, hicbir sey yuklenmedi: {o[-300:]}")
+
+
 def kos(a):
     y = is_yolu(a.ad)
     hiz, tavan = MAKINE[a.makine]
@@ -104,6 +120,7 @@ def kos(a):
     ayar = {"kosu": uuid.uuid4().hex, "sha": hashlib.sha256(veri).hexdigest(), "komut": a.komut, "pip": a.pip,
             "sure_sn": int(sure * 3600), "nabiz_sn": 60, "en_az_cekirdek": 24 if a.makine == "tpu" else 1}
     u = kullanici()
+    bosta_mi(f"{u}/{a.ad}")
     if a.makine != "cpu":
         print(kg("quota")[1])
     dv, dk = os.path.join(y, "veri"), os.path.join(y, "kernel")
@@ -131,12 +148,20 @@ def kos(a):
         {"id": f"{u}/{a.ad}", "title": a.ad, "code_file": "is.py", "language": "python", "kernel_type": "script",
          "is_private": True, "enable_gpu": a.makine == "t4", "enable_internet": bool(a.pip),
          "dataset_sources": [ref], "competition_sources": [], "kernel_sources": [], "model_sources": []})
-    print(kg("kernels", "push", "-p", dk, *(["--accelerator", hiz] if hiz else []))[1])
+    kod, o = kg("kernels", "push", "-p", dk, *(["--accelerator", hiz] if hiz else []), hata_olur=True)
+    print(o)
+    if "session count" in o.lower():
+        print("YER DOLU: hesabin ayni turdeki isi bitince ayni komutu tekrar kos")
+        sys.exit(4)
+    if kod or "successfully pushed" not in o.lower():
+        raise SystemExit(f"push basarisiz (kod {kod})")
     yaz(os.path.join(y, "durum.json"), {"kernel": f"{u}/{a.ad}", "makine": a.makine, "t": time.time(), **ayar})
 
 
 def oku(ad):
     y = is_yolu(ad)
+    if not os.path.exists(os.path.join(y, "durum.json")):
+        raise SystemExit(f"{ad}: gonderilmis kosu yok (push reddedildiyse is Kaggle'da baslamadi)")
     with open(os.path.join(y, "durum.json"), encoding="utf-8") as f:
         return y, json.load(f)
 
