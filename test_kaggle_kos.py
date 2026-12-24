@@ -92,6 +92,16 @@ def test_ayni_adli_is_surerken_yuklenmez(tmp_path, kl, monkeypatch, cevap, gecer
         K.kos(a)
     assert (len(c) > 1) == bool(gecer)
 
+@pytest.mark.parametrize("kod,cevap,beklenen", [
+    (0, 'uyari\n{\n "status": "READY",\n "current_version_number": "3"\n}', ("ready", 3)), (0, '{"status": "pending"}', ("pending", 0)),
+    (0, '{}', ("", 0)), (0, "bozuk", (None, 0)), (1, '{"status": "ready", "current_version_number": 3}', (None, 0))])
+def test_surum(monkeypatch, kod, cevap, beklenen):
+    def kg(*a, **k):
+        assert a == ("datasets", "status", "u/x", "--format", "json") and k == {"hata_olur": True}
+        return kod, cevap
+    monkeypatch.setattr(K, "kg", kg)
+    assert K.surum("u/x") == beklenen
+
 def test_eski_kosu_reddedilir(tmp_path, kl):
     _, d, _ = uzak(tmp_path, kl, "python a.py 0 0")
     with pytest.raises(SystemExit, match="ESKI"):
